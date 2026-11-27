@@ -44,6 +44,52 @@ def _assert_eq(a, b, name):
 
 
 class ForwardTest(parameterized.TestCase):
+  @parameterized.product(equality=("connect", "weld"), stale_velocity=(0.0, np.nan))
+  def test_fwd_position_refreshes_equality_velocities(self, equality, stale_velocity):
+    """Equality reference accelerations must not depend on a previous step's velocities."""
+    mjm, mjd, m, d = test_data.fixture(
+      xml=f"""
+      <mujoco>
+        <worldbody>
+          <body name="body1" pos="0 0 1" euler="10 20 30">
+            <freejoint/>
+            <geom type="box" size=".1 .1 .1"/>
+          </body>
+          <body name="body2" pos=".2 .3 2" euler="30 -10 20">
+            <freejoint/>
+            <geom type="box" size=".1 .1 .1"/>
+          </body>
+        </worldbody>
+        <equality>
+          <{equality} body1="body1" body2="body2" {'anchor=".1 .2 .3"' if equality == "connect" else ""}/>
+        </equality>
+      </mujoco>
+      """,
+      qvel_noise=0.5,
+      nworld=2,
+    )
+    qvel = d.qvel.numpy()
+    qvel[1] *= 3.0
+    d.qvel.assign(qvel)
+    d.cvel.fill_(stale_velocity)
+    d.cdof_dot.fill_(stale_velocity)
+    d.efc.aref.fill_(wp.inf)
+
+    mjw.fwd_position(m, d)
+
+    references = []
+    for world in range(2):
+      mjd.qvel[:] = qvel[world]
+      mujoco.mj_forward(mjm, mjd)
+      self.assertEqual(d.nefc.numpy()[world], mjd.nefc)
+      references.append(mjd.efc_aref.copy())
+      _assert_eq(d.efc.aref.numpy()[world, : mjd.nefc], mjd.efc_aref, "equality reference acceleration")
+    self.assertFalse(np.allclose(references[0], references[1]))
+
+    mjw.step(m, d)
+    self.assertTrue(np.isfinite(d.qpos.numpy()).all())
+    self.assertTrue(np.isfinite(d.qvel.numpy()).all())
+
   @parameterized.product(xml=["humanoid/humanoid.xml", "pendula.xml"])
   def test_fwd_velocity(self, xml):
     _, mjd, m, d = test_data.fixture(xml, qvel_noise=0.01, ctrl_noise=0.1)
