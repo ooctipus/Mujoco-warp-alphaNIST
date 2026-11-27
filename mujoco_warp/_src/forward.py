@@ -2896,6 +2896,9 @@ def fwd_position(m: Model, d: Data, factorize: bool = True):
     else:
       collision_driver.collision(m, d)
 
+  # Connect and weld reference accelerations need current velocities for Jdot * qvel.
+  if (m.eq_connect_adr.size or m.eq_wld_adr.size) and not (m.opt.disableflags & (DisableBit.CONSTRAINT | DisableBit.EQUALITY)):
+    smooth.com_vel(m, d)
   constraint.make_constraint(m, d)
 
   if sleep_enabled:
